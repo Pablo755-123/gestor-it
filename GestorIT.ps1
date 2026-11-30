@@ -3156,7 +3156,6 @@ $BufCheckScript = {
         elseif (@($mine | Where-Object Name -eq 'LogonUI.exe')) { $r.Estado = 'locked'; $r.Det = "$app abierto, pero la pantalla está bloqueada: no se ve" }
         else {
             $r.Estado = 'ok'; $r.Det = "$app en marcha con el usuario $($r.User)"
-            if ([string]$sp[0].CommandLine -match '((?:https?://|file:///)[^\s"]+)') { $r.Det += ": $($Matches[1])" }
             # Frescura de los datos: última línea del log del generador ("yyyy-MM-dd HH:mm:ss  OK ...")
             if ($dataLog -and $dataLog -match '^([A-Za-z]):\\(.*)$') {
                 $unc = "\\$pcHost\$($Matches[1])`$\$($Matches[2])"
@@ -3173,6 +3172,8 @@ $BufCheckScript = {
                     } else { $r.Det += " · datos de hace $([math]::Max($min, 0)) min" }
                 } else { $r.Det += ' · (no se puede leer el log de datos)' }
             }
+            # La página va al final: es lo menos importante y se recorta si no cabe (completa en el tooltip)
+            if ($r.Estado -eq 'ok' -and [string]$sp[0].CommandLine -match '((?:https?://|file:///)[^\s"]+)') { $r.Det += " · $($Matches[1])" }
         }
     } catch {
         $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
