@@ -8,7 +8,9 @@
     "Prefix": "KIOSK-",
     "Program": "Dashboard.exe",
     "AppName": "Dashboard",
-    "Server": ""
+    "Server": "",
+    "DataLog": "",
+    "DataMaxMinutes": 5
   },
 
   "DefaultServers": [

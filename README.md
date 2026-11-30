@@ -26,6 +26,7 @@ Está hecha en **PowerShell + WPF**. No necesita RSAT, ni instalar agentes en lo
 **Pantallas de dashboard (opcional)**
 - Para pantallas de planta que muestran un dashboard con un programa (un PC por pantalla, en sesión iniciada).
 - Semáforo de cada pantalla: operativa, programa cerrado, pantalla bloqueada, sin sesión o apagada.
+- Opcional: comprueba que los datos del dashboard se siguen actualizando leyendo el log del generador ("datos de hace 1 min", "Datos atrasados" o "Error en datos").
 - Reabrir el programa o reiniciar el equipo en remoto.
 
 **Identificar IP o equipo** (`Ctrl+I`)
@@ -65,6 +66,8 @@ Para actualizar, vuelve a ejecutar `Instalar.bat`. Tus servidores y tu cuenta re
 | `Kiosks.Program` | Ejecutable que muestra el dashboard (por ejemplo `Dashboard.exe`). |
 | `Kiosks.AppName` | Cómo se llama ese programa en los textos de la app. |
 | `Kiosks.Server` | Servidor que sirve el dashboard. Si se cae, se avisa arriba. Vacío = no se comprueba. |
+| `Kiosks.DataLog` | Ruta local, en cada pantalla, del log que escribe el generador de datos (por ejemplo `C:\Dashboard\log.txt`). Se lee su última línea por el recurso administrativo (`\\EQUIPO\C$`): debe empezar por la fecha `yyyy-MM-dd HH:mm:ss` y después `OK` si fue bien. Vacío = no se mira. |
+| `Kiosks.DataMaxMinutes` | Minutos sin datos nuevos para marcar la pantalla como "Datos atrasados" (por defecto 5). |
 | `DefaultServers` | Servidores con los que arranca la lista la primera vez. Cada uno: `Name`, `Host` y, opcionales, `Group`, `Notes`, `Protocol` (`rdp` o `ssh`), `Port` y `User`. |
 
 `config.json` está en el `.gitignore`: nunca subas tu configuración real a un repositorio público.

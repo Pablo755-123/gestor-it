@@ -233,6 +233,8 @@ public class BufferPc : INotifyPropertyChanged {
             case "nosession": return "Sin sesión";
             case "off":       return "Apagado";
             case "noaccess":  return "Sin acceso";
+            case "stale":     return "Datos atrasados";
+            case "logerr":    return "Error en datos";
             case "checking":  return "Revisando…";
             case "busy":      return "Reiniciando…";
             default:          return "Sin revisar";
@@ -241,8 +243,8 @@ public class BufferPc : INotifyPropertyChanged {
     public string StatusKey { get {
         switch (Estado) {
             case "ok":        return "active";
-            case "nosp": case "locked": case "nosession": return "expired";
-            case "off":       return "locked";
+            case "nosp": case "locked": case "nosession": case "stale": return "expired";
+            case "off": case "logerr": return "locked";
             default:          return "disabled";
         } } }
     public bool IsProblem   { get { return Estado != "ok" && Estado != "checking" && Estado != "busy" && Estado != "unknown"; } }
@@ -298,6 +300,8 @@ $KioskPrefix   = [string](Get-Cfg 'Kiosks.Prefix' 'KIOSK-')
 $KioskProgram  = [string](Get-Cfg 'Kiosks.Program' 'Dashboard.exe')
 $KioskApp      = [string](Get-Cfg 'Kiosks.AppName' 'Dashboard')
 $KioskServer   = [string](Get-Cfg 'Kiosks.Server' '')
+$KioskDataLog  = [string](Get-Cfg 'Kiosks.DataLog' '')         # log del generador de datos en cada pantalla (ruta local, p. ej. C:\Dashboard\log.txt). Vacío = no se mira
+$KioskDataMax  = [int](Get-Cfg 'Kiosks.DataMaxMinutes' 5)      # minutos sin actualizar para avisar
 
 $DataDir  = Join-Path $env:APPDATA ([string](Get-Cfg 'DataFolder' 'GestorIT'))
 $DataFile = Join-Path $DataDir 'servidores.json'
@@ -3106,7 +3110,7 @@ $script:BufPool.Open()
 $script:BufJobs = New-Object System.Collections.ArrayList
 
 $BufCheckScript = {
-    param($pcHost, $user, $pass, $program, $app)
+    param($pcHost, $user, $pass, $program, $app, $dataLog, $dataMax)
     $r = @{ Estado = ''; User = ''; Det = ''; SpSince = $null; Boot = $null; SpPath = ''; SpArgs = ''; SpDir = ''; SpUser = '' }
     # Encendido si contesta por WMI (135), escritorio remoto (3389) o archivos compartidos (445)
     $vivo = $false; $rpc = $false
@@ -3152,8 +3156,23 @@ $BufCheckScript = {
         elseif (@($mine | Where-Object Name -eq 'LogonUI.exe')) { $r.Estado = 'locked'; $r.Det = "$app abierto, pero la pantalla está bloqueada: no se ve" }
         else {
             $r.Estado = 'ok'; $r.Det = "$app en marcha con el usuario $($r.User)"
-            if ([string]$sp[0].CommandLine -match '(https?://\S+?|file:///\S+?)["\s]*$') { $r.Det += ": $($Matches[1])" }
-            elseif ([string]$sp[0].CommandLine -match '(https?://[^\s"]+)') { $r.Det += ": $($Matches[1])" }
+            if ([string]$sp[0].CommandLine -match '((?:https?://|file:///)[^\s"]+)') { $r.Det += ": $($Matches[1])" }
+            # Frescura de los datos: última línea del log del generador ("yyyy-MM-dd HH:mm:ss  OK ...")
+            if ($dataLog -and $dataLog -match '^([A-Za-z]):\\(.*)$') {
+                $unc = "\\$pcHost\$($Matches[1])`$\$($Matches[2])"
+                $last = $null
+                try { $last = Get-Content -LiteralPath $unc -Tail 1 -ErrorAction Stop } catch { }
+                $t = [datetime]::MinValue
+                if ($last -and $last.Length -ge 19 -and [datetime]::TryParseExact($last.Substring(0, 19), 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$t)) {
+                    $rest = $last.Substring(19).Trim()
+                    $min = [int][math]::Floor(((Get-Date) - $t).TotalMinutes)
+                    if ($rest -notmatch '^OK\b') { $r.Estado = 'logerr'; $r.Det = "Error al generar los datos ($($t.ToString('HH:mm'))): $rest" }
+                    elseif ($min -gt [int]$dataMax) {
+                        $hace = if ($min -ge 120) { "$([math]::Floor($min / 60)) h" } else { "$min min" }
+                        $r.Estado = 'stale'; $r.Det = "$app abierto, pero los datos no se actualizan desde las $($t.ToString('dd/MM HH:mm')) (hace $hace)"
+                    } else { $r.Det += " · datos de hace $([math]::Max($min, 0)) min" }
+                } else { $r.Det += ' · (no se puede leer el log de datos)' }
+            }
         }
     } catch {
         $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
@@ -3256,7 +3275,7 @@ function Test-Buffers($list) {
     foreach ($b in @($list)) {
         if ($b.Busy -or @($script:BufJobs | Where-Object { $_.Buf -eq $b }).Count) { continue }
         $b.Estado = 'checking'; $b.NotifyAll()
-        Start-BufJob 'check' $b $BufCheckScript @($b.Host, $u, $p, $KioskProgram, $KioskApp)
+        Start-BufJob 'check' $b $BufCheckScript @($b.Host, $u, $p, $KioskProgram, $KioskApp, $KioskDataLog, $KioskDataMax)
     }
     Update-StatusBar
 }
