@@ -3136,7 +3136,11 @@ $BufCheckScript = {
         $own = Invoke-CimMethod -InputObject $exp[0] -MethodName GetOwner -OperationTimeoutSec 10 -ErrorAction SilentlyContinue
         if ($own.User) { $r.User = [string]$own.User; $r.SpUser = "$($own.Domain)\$($own.User)" }
         $mine = @($procs | Where-Object { $_.SessionId -eq $exp[0].SessionId })
-        $sp = @($mine | Where-Object Name -eq $program)
+        # Program admite varios nombres separados por comas (p. ej. "msedge.exe, chrome.exe").
+        # Los navegadores abren muchos procesos internos (--type=...): se usa el principal, que es el que lleva la página.
+        $names = @($program -split '\s*,\s*' | Where-Object { $_ })
+        $sp = @($mine | Where-Object { $names -contains $_.Name } |
+                Sort-Object @{ Expression = { [string]$_.CommandLine -match '--type=' } }, CreationDate)
         if ($sp) {
             $r.SpSince = $sp[0].CreationDate
             $r.SpPath = [string]$sp[0].ExecutablePath
@@ -3146,7 +3150,11 @@ $BufCheckScript = {
         }
         if (-not $sp) { $r.Estado = 'nosp'; $r.Det = "Sesión abierta pero $app está cerrado" }
         elseif (@($mine | Where-Object Name -eq 'LogonUI.exe')) { $r.Estado = 'locked'; $r.Det = "$app abierto, pero la pantalla está bloqueada: no se ve" }
-        else { $r.Estado = 'ok'; $r.Det = "$app en marcha con el usuario $($r.User)" }
+        else {
+            $r.Estado = 'ok'; $r.Det = "$app en marcha con el usuario $($r.User)"
+            if ([string]$sp[0].CommandLine -match '(https?://\S+?|file:///\S+?)["\s]*$') { $r.Det += ": $($Matches[1])" }
+            elseif ([string]$sp[0].CommandLine -match '(https?://[^\s"]+)') { $r.Det += ": $($Matches[1])" }
+        }
     } catch {
         $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
         $r.Estado = 'noaccess'; $r.Det = "Responde, pero no deja consultarlo: $($e.Message)"
@@ -3164,7 +3172,7 @@ $BufRestartSpScript = {
             $cred = New-Object Management.Automation.PSCredential($user, (ConvertTo-SecureString $pass -AsPlainText -Force))
             $s = New-CimSession -ComputerName $pcHost -Credential $cred -SessionOption $opt -OperationTimeoutSec 15 -ErrorAction Stop
         } else { $s = New-CimSession -ComputerName $pcHost -SessionOption $opt -OperationTimeoutSec 15 -ErrorAction Stop }
-        foreach ($p in @(Get-CimInstance -CimSession $s Win32_Process -Filter "Name='$program'" -OperationTimeoutSec 15)) {
+        foreach ($p in @(Get-CimInstance -CimSession $s Win32_Process -Filter ((($program -split '\s*,\s*' | Where-Object { $_ }) | ForEach-Object { "Name='$_'" }) -join ' OR ') -OperationTimeoutSec 15)) {
             [void](Invoke-CimMethod -InputObject $p -MethodName Terminate -OperationTimeoutSec 15)
         }
         Start-Sleep -Seconds 2
