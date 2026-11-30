@@ -12,6 +12,10 @@
     "DataLog": "",
     "DataMaxMinutes": 5
   },
+  "HyperV": {
+    "Hosts": [],
+    "CheckpointDays": 14
+  },
 
   "DefaultServers": [
     { "Name": "DC01",        "Host": "dc01.ejemplo.local",   "Group": "Dominio",   "Notes": "Controlador de dominio" },

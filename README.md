@@ -30,6 +30,12 @@ Está hecha en **PowerShell + WPF**. No necesita RSAT, ni instalar agentes en lo
 - Opcional: comprueba que los datos del dashboard se siguen actualizando leyendo el log del generador ("datos de hace 1 min", "Datos atrasados" o "Error en datos").
 - Reabrir el programa o reiniciar el equipo en remoto.
 
+**Hyper-V (opcional)**
+- Las máquinas virtuales de tus hosts con su estado, memoria, lo que ocupan de verdad sus discos y desde cuándo están encendidas.
+- **Puntos de control olvidados:** marca los que tienen más de 14 días y cuánto ocupan sus `.avhdx`, y avisa de los de recuperación que deja una copia fallida.
+- Margen del host: RAM libre y espacio libre en los discos donde están las máquinas.
+- Se lee por WMI, sin instalar nada en el host.
+
 **Identificar IP o equipo** (`Ctrl+I`)
 - Escribe una IP o un nombre y te dice qué es: nombre DNS y Windows, MAC, puertos abiertos, modelo, sistema y quién tiene la sesión abierta. Si es un servidor tuyo o un PC del dominio, te lo dice por su nombre.
 - Botones para abrir RDP, SSH, PowerShell, su web o buscarlo en NetBox.
@@ -69,6 +75,8 @@ Para actualizar, vuelve a ejecutar `Instalar.bat`. Tus servidores y tu cuenta re
 | `Kiosks.Server` | Servidor que sirve el dashboard. Si se cae, se avisa arriba. Vacío = no se comprueba. |
 | `Kiosks.DataLog` | Ruta local, en cada pantalla, del log que escribe el generador de datos (por ejemplo `C:\Dashboard\log.txt`). Se lee su última línea por el recurso administrativo (`\\EQUIPO\C$`): debe empezar por la fecha `yyyy-MM-dd HH:mm:ss` y después `OK` si fue bien. Vacío = no se mira. |
 | `Kiosks.DataMaxMinutes` | Minutos sin datos nuevos para marcar la pantalla como "Datos atrasados" (por defecto 5). |
+| `HyperV.Hosts` | Lista de hosts Hyper-V (por ejemplo `["HV01"]`). Vacía = sin sección de Hyper-V. |
+| `HyperV.CheckpointDays` | Días a partir de los que un punto de control se marca como olvidado (por defecto 14). |
 | `DefaultServers` | Servidores con los que arranca la lista la primera vez. Cada uno: `Name`, `Host` y, opcionales, `Group`, `Notes`, `Protocol` (`rdp` o `ssh`), `Port` y `User`. |
 
 `config.json` está en el `.gitignore`: nunca subas tu configuración real a un repositorio público.
@@ -77,7 +85,7 @@ Para actualizar, vuelve a ejecutar `Instalar.bat`. Tus servidores y tu cuenta re
 
 | Tecla | Acción |
 |---|---|
-| `Ctrl+1` … `Ctrl+4` | Servidores, Equipos, Usuarios, Pantallas |
+| `Ctrl+1` … `Ctrl+5` | Servidores, Equipos, Usuarios, Pantallas, Hyper-V |
 | `Ctrl+I` | Identificar IP o equipo |
 | `Ctrl+N` | Añadir servidor |
 | `Ctrl+F` | Buscar |

@@ -277,6 +277,74 @@ public class BufferPc : INotifyPropertyChanged {
     public bool CanReboot    { get { return !Busy && Estado != "off" && Estado != "checking" && Estado != "unknown"; } }
 }
 
+public class HvVm : INotifyPropertyChanged {
+    public event PropertyChangedEventHandler PropertyChanged;
+    public void NotifyAll() { var h = PropertyChanged; if (h != null) h(this, new PropertyChangedEventArgs(string.Empty)); }
+    public static int CpDays = 14;
+
+    public string Name { get; set; }
+    public string HostName { get; set; }
+    public string Estado { get; set; }        // running, off, saved, paused, other
+    public int Gen { get; set; }
+    public string Version { get; set; }
+    public long MemMB { get; set; }
+    public bool Dynamic { get; set; }
+    public double DiskGB { get; set; }
+    public double DiskMaxGB { get; set; }
+    public double DiffGB { get; set; }
+    public double UpMs { get; set; }
+    public int Checkpoints { get; set; }
+    public int Recovery { get; set; }
+    public DateTime? OldestCp { get; set; }
+    public string CpNames { get; set; }
+    public string Paths { get; set; }
+
+    public string EstadoText { get {
+        switch (Estado) {
+            case "running": return "En marcha";
+            case "off":     return "Apagada";
+            case "saved":   return "Guardada";
+            case "paused":  return "En pausa";
+            default:        return "Otro estado";
+        } } }
+    public string StatusKey { get {
+        switch (Estado) {
+            case "running": return "active";
+            case "saved": case "paused": return "expired";
+            default: return "disabled";
+        } } }
+    public string Subtitle { get {
+        string s = HostName + "  ·  generación " + Gen + (string.IsNullOrEmpty(Version) ? "" : "  ·  versión " + Version);
+        if (OldCp) s += "  ·  punto de control de hace " + CpAgeDays + " días";
+        return s; } }
+    public string MemText { get {
+        if (MemMB <= 0) return "—";
+        string t = MemMB >= 1024 ? (MemMB / 1024.0).ToString("0.#") + " GB" : MemMB + " MB";
+        return Dynamic ? t + " (dinámica)" : t; } }
+    public string DiskText { get { return DiskGB <= 0 ? "—" : DiskGB.ToString("N0") + " GB"; } }
+    public string DiskTip { get {
+        string t = "Ocupa " + DiskGB.ToString("N1") + " GB en el host";
+        if (DiskMaxGB > 0) t += " (máximo " + DiskMaxGB.ToString("N0") + " GB)";
+        if (DiffGB > 0) t += "\n" + DiffGB.ToString("N1") + " GB son de puntos de control (.avhdx)";
+        if (!string.IsNullOrEmpty(Paths)) t += "\n\n" + Paths;
+        return t; } }
+    public int CpAgeDays { get { return OldestCp.HasValue ? (int)(DateTime.Now - OldestCp.Value).TotalDays : 0; } }
+    public bool OldCp { get { return Checkpoints > 0 && CpAgeDays > CpDays; } }
+    public string CpText { get {
+        if (Checkpoints == 0) return "—";
+        return Checkpoints + ", " + (CpAgeDays == 0 ? "de hoy" : "hace " + CpAgeDays + " d"); } }
+    public string CpTip { get {
+        if (Checkpoints == 0) return null;
+        string t = CpNames;
+        if (Recovery > 0) t += "\n\n" + Recovery + " de recuperación: los crea el programa de copias y, si se quedan, es que una copia falló.";
+        return t; } }
+    public string UptimeText { get {
+        if (Estado != "running" || UpMs <= 0) return "—";
+        TimeSpan d = TimeSpan.FromMilliseconds(UpMs);
+        if (d.TotalDays >= 1) return (int)Math.Floor(d.TotalDays) + " d " + d.Hours + " h";
+        return d.Hours + " h " + d.Minutes + " min"; } }
+}
+
 public class InfoRow {
     public string Key { get; set; }
     public string Value { get; set; }
@@ -317,6 +385,9 @@ $KioskPrefix   = [string](Get-Cfg 'Kiosks.Prefix' 'KIOSK-')
 $KioskProgram  = [string](Get-Cfg 'Kiosks.Program' 'Dashboard.exe')
 $KioskApp      = [string](Get-Cfg 'Kiosks.AppName' 'Dashboard')
 $KioskServer   = [string](Get-Cfg 'Kiosks.Server' '')
+$HvHosts       = @(@(Get-Cfg 'HyperV.Hosts' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })   # hosts Hyper-V a vigilar. Vacío = sin sección
+$HvOn          = $HvHosts.Count -gt 0
+$HvCpDays      = [int](Get-Cfg 'HyperV.CheckpointDays' 14)    # puntos de control más viejos que esto se marcan
 $KioskDataLog  = [string](Get-Cfg 'Kiosks.DataLog' '')         # log del generador de datos en cada pantalla (ruta local, p. ej. C:\Dashboard\log.txt). Vacío = no se mira
 $KioskDataMax  = [int](Get-Cfg 'Kiosks.DataMaxMinutes' 5)      # minutos sin actualizar para avisar
 
@@ -829,6 +900,48 @@ New-Item -ItemType Directory -Force -Path $DataDir, $TempDir | Out-Null
       </DataTemplate.Triggers>
     </DataTemplate>
 
+    <!-- Fila de máquina virtual -->
+    <DataTemplate x:Key="HvRow">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="46"/>
+          <ColumnDefinition/>
+          <ColumnDefinition Width="110"/>
+          <ColumnDefinition Width="130"/>
+          <ColumnDefinition Width="90"/>
+          <ColumnDefinition Width="130"/>
+          <ColumnDefinition Width="90"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Border Width="32" Height="32" CornerRadius="8" Background="#232932" HorizontalAlignment="Left">
+          <TextBlock Style="{StaticResource Icon}" Text="&#xE7F4;" FontSize="14" Foreground="#A3ACB9" HorizontalAlignment="Center"/>
+        </Border>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+          <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="sub" Text="{Binding Subtitle}" FontSize="12" Foreground="#7D8796" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+        </StackPanel>
+        <Border Grid.Column="2" Style="{StaticResource Pill}">
+          <TextBlock Style="{StaticResource PillText}" Text="{Binding EstadoText}"/>
+        </Border>
+        <TextBlock Grid.Column="3" Text="{Binding MemText}" FontSize="12" Foreground="#A3ACB9" VerticalAlignment="Center"/>
+        <TextBlock Grid.Column="4" Text="{Binding DiskText}" FontSize="12" Foreground="#A3ACB9" VerticalAlignment="Center"
+                   ToolTip="{Binding DiskTip}" Background="Transparent"/>
+        <TextBlock x:Name="cp" Grid.Column="5" Text="{Binding CpText}" FontSize="12" Foreground="#A3ACB9" VerticalAlignment="Center"
+                   ToolTip="{Binding CpTip}" Background="Transparent"/>
+        <TextBlock Grid.Column="6" Text="{Binding UptimeText}" FontSize="12" Foreground="#A3ACB9" VerticalAlignment="Center"/>
+        <Button Grid.Column="7" Tag="console" Style="{StaticResource BtnGhost}" VerticalAlignment="Center"
+                ToolTip="Abrir la consola de la máquina (vmconnect)">
+          <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="13" IsHitTestVisible="False"/>
+        </Button>
+      </Grid>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding OldCp}" Value="True">
+          <Setter TargetName="cp" Property="Foreground" Value="#F2B84B"/>
+          <Setter TargetName="sub" Property="Foreground" Value="#F2B84B"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+
     <!-- Fila de buffer -->
     <DataTemplate x:Key="BufRow">
       <Grid>
@@ -987,6 +1100,14 @@ New-Item -ItemType Directory -Force -Path $DataDir, $TempDir | Out-Null
                 <TextBlock Text="Ctrl+4" FontSize="11" Foreground="#4A525F" Margin="8,0,0,0" VerticalAlignment="Center"/>
               </StackPanel>
               <ListBox x:Name="NavBuffers" Style="{StaticResource NavList}" ItemContainerStyle="{StaticResource NavItem}"
+                       ItemTemplate="{StaticResource NavTemplate}" Margin="0,0,0,18"/>
+
+              <StackPanel x:Name="HvNavHeader" Orientation="Horizontal" Margin="8,0,0,6">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE7F4;" FontSize="12" Foreground="#F2B84B"/>
+                <TextBlock Text="Hyper-V" FontSize="12" FontWeight="SemiBold" Foreground="#A3ACB9" Margin="8,0,0,0"/>
+                <TextBlock Text="Ctrl+5" FontSize="11" Foreground="#4A525F" Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <ListBox x:Name="NavHyperV" Style="{StaticResource NavList}" ItemContainerStyle="{StaticResource NavItem}"
                        ItemTemplate="{StaticResource NavTemplate}"/>
             </StackPanel>
           </ScrollViewer>
@@ -1151,6 +1272,39 @@ New-Item -ItemType Directory -Force -Path $DataDir, $TempDir | Out-Null
           <StackPanel x:Name="BufMsg" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,60" MaxWidth="380" Visibility="Collapsed">
             <TextBlock x:Name="BufMsgTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6"/>
             <TextBlock x:Name="BufMsgText" Foreground="#7D8796" TextAlignment="Center" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Grid>
+
+        <!-- Panel: Hyper-V -->
+        <Grid x:Name="PanelHyperV" Grid.Row="2" Margin="32,0,26,0" Visibility="Collapsed">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition/>
+          </Grid.RowDefinitions>
+          <Grid Margin="15,0,22,8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="46"/>
+              <ColumnDefinition/>
+              <ColumnDefinition Width="110"/>
+              <ColumnDefinition Width="130"/>
+              <ColumnDefinition Width="90"/>
+              <ColumnDefinition Width="130"/>
+              <ColumnDefinition Width="90"/>
+              <ColumnDefinition Width="36"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="1" Style="{StaticResource ColHead}" Text="Máquina"/>
+            <TextBlock Grid.Column="2" Style="{StaticResource ColHead}" Text="Estado"/>
+            <TextBlock Grid.Column="3" Style="{StaticResource ColHead}" Text="Memoria"/>
+            <TextBlock Grid.Column="4" Style="{StaticResource ColHead}" Text="Disco"/>
+            <TextBlock Grid.Column="5" Style="{StaticResource ColHead}" Text="Puntos de control"/>
+            <TextBlock Grid.Column="6" Style="{StaticResource ColHead}" Text="Encendida"/>
+          </Grid>
+          <ListBox x:Name="HvList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                   ItemContainerStyle="{StaticResource RowItem}" ItemTemplate="{StaticResource HvRow}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+          <StackPanel x:Name="HvMsg" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,60" MaxWidth="420" Visibility="Collapsed">
+            <TextBlock x:Name="HvMsgTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+            <TextBlock x:Name="HvMsgText" Foreground="#7D8796" TextAlignment="Center" TextWrapping="Wrap"/>
           </StackPanel>
         </Grid>
 
@@ -1562,6 +1716,7 @@ $IconFile = Join-Path $PSScriptRoot 'GestorIT.ico'
 if (Test-Path $IconFile) { try { $Window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$IconFile) } catch { } }
 $ElementNames = @(
     'Root','Brand','TitleBar','BtnMin','BtnMax','BtnClose',
+    'NavHyperV','HvNavHeader','PanelHyperV','HvList','HvMsg','HvMsgTitle','HvMsgText',
     'NavServers','NavPcs','NavUsers','NavBuffers','BufNavHeader','BufNavTitle','BufColApp','PanelBuffers','BufList','BufMsg','BufMsgTitle','BufMsgText','TxtConn','BtnConn',
     'TxtTitle','TxtSubtitle','TxtSearch','SearchHint','BtnCheck','BtnReload','BtnExport','BtnAdd',
     'BtnRetire','BtnRestore','BtnPurge','TxtRetire','TxtRestore','TxtPurge',
@@ -1619,6 +1774,16 @@ $script:BufChecked = $null
 $script:BufServer  = $null     # $true / $false / $null (sin comprobar)
 $BufList.ItemsSource    = $script:BufView
 $NavBuffers.ItemsSource = $script:BufNav
+$script:HvVms     = New-Object 'System.Collections.Generic.List[HvVm]'
+$script:HvView    = New-Object 'System.Collections.ObjectModel.ObservableCollection[HvVm]'
+$script:HvNav     = New-Object 'System.Collections.ObjectModel.ObservableCollection[NavItem]'
+$script:HvFilter  = 'all'
+$script:HvHostInfo = @{}       # host -> resultado (memoria, discos, error)
+$script:HvJobs    = New-Object System.Collections.ArrayList
+$script:HvLoaded  = $null
+[HvVm]::CpDays    = $HvCpDays
+$HvList.ItemsSource   = $script:HvView
+$NavHyperV.ItemsSource = $script:HvNav
 
 function New-Nav($section, $key, $name, $title, $count) {
     $n = New-Object NavItem
@@ -1634,6 +1799,9 @@ foreach ($f in @(
     @('retired', 'Retirados', 'Equipos retirados'),
     @('retired30', 'Retirados hace +30 días', 'Retirados hace más de 30 días'))) {
     $script:PcNav.Add((New-Nav 'pcs' $f[0] $f[1] $f[2] 0))
+}
+foreach ($f in @(@('all', 'Todas', 'Máquinas virtuales'), @('running', 'En marcha', 'Máquinas en marcha'), @('off', 'Apagadas', 'Máquinas apagadas o guardadas'), @('cp', 'Con puntos de control', 'Máquinas con puntos de control'))) {
+    $script:HvNav.Add((New-Nav 'hyperv' $f[0] $f[1] $f[2] 0))
 }
 foreach ($f in @(
     @('all', 'Todos', 'Todos los usuarios'), @('active', 'Activos', 'Cuentas activas'), @('locked', 'Bloqueados', 'Cuentas bloqueadas'),
@@ -3220,6 +3388,9 @@ function Update-ServerNav {
 }
 
 function Update-Counts {
+    foreach ($n in $script:HvNav) {
+        $c = 0; foreach ($x in $script:HvVms) { if (Test-HvFilter $x $n.Key) { $c++ } }; $n.Count = $c
+    }
     foreach ($n in $script:BufNav) {
         $c = 0; foreach ($x in $script:Buffers) { if ($n.Key -eq 'all' -or $x.IsProblem) { $c++ } }; $n.Count = $c
     }
@@ -3292,6 +3463,7 @@ $BufServerHost = $KioskServer        # servidor que sirve el dashboard (vacío =
 $BufNavTitle.Text = $KioskTitle
 $BufColApp.Text = "$KioskApp desde"
 if (-not $KioskOn) { $BufNavHeader.Visibility = 'Collapsed'; $NavBuffers.Visibility = 'Collapsed' }
+if (-not $HvOn) { $HvNavHeader.Visibility = 'Collapsed'; $NavHyperV.Visibility = 'Collapsed' }
 $IpNetBox.Visibility = if ($CfgNetBox) { 'Visible' } else { 'Collapsed' }
 $BufTimeout    = [TimeSpan]::FromSeconds(25)
 $script:BufPool = [runspacefactory]::CreateRunspacePool(1, 16)
@@ -3566,6 +3738,186 @@ function Update-BuffersView {
     else { Set-Msg $BufMsg $BufMsgTitle $BufMsgText $null $null }
 }
 
+# ---------------------------------------------------------------- Hyper-V
+# Lee por WMI (root\virtualization\v2, por DCOM) las máquinas de cada host, sus puntos de control
+# y el tamaño real de sus discos, y la memoria y el espacio libres del host. No instala nada.
+$HvScript = {
+    param($hvHost, $user, $pass)
+    $r = [ordered]@{ Host = $hvHost; Error = ''; Vms = @(); RamTotal = 0; RamFree = 0; Disks = @() }
+    $s = $null
+    try {
+        $opt = New-CimSessionOption -Protocol Dcom
+        if ($user) {
+            $cred = New-Object Management.Automation.PSCredential($user, (ConvertTo-SecureString $pass -AsPlainText -Force))
+            $s = New-CimSession -ComputerName $hvHost -Credential $cred -SessionOption $opt -OperationTimeoutSec 30 -ErrorAction Stop
+        } else { $s = New-CimSession -ComputerName $hvHost -SessionOption $opt -OperationTimeoutSec 30 -ErrorAction Stop }
+        $ns = 'root\virtualization\v2'
+        $cs = Get-CimInstance -CimSession $s Win32_ComputerSystem
+        $os = Get-CimInstance -CimSession $s Win32_OperatingSystem
+        $r.RamTotal = [double]$cs.TotalPhysicalMemory / 1GB
+        $r.RamFree  = [double]$os.FreePhysicalMemory * 1KB / 1GB
+        $r.Disks = @(Get-CimInstance -CimSession $s Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+            [pscustomobject]@{ Dev = [string]$_.DeviceID; Size = [double]$_.Size / 1GB; Free = [double]$_.FreeSpace / 1GB } })
+
+        $sys  = @(Get-CimInstance -CimSession $s -Namespace $ns Msvm_ComputerSystem -ErrorAction Stop | Where-Object { $_.Name -match '^[0-9A-Fa-f]{8}-' })
+        $vssd = @(Get-CimInstance -CimSession $s -Namespace $ns Msvm_VirtualSystemSettingData)
+        $mem  = @(Get-CimInstance -CimSession $s -Namespace $ns Msvm_MemorySettingData)
+        $sasd = @(Get-CimInstance -CimSession $s -Namespace $ns Msvm_StorageAllocationSettingData | Where-Object { $_.ResourceSubType -eq 'Microsoft:Hyper-V:Virtual Hard Disk' })
+        $ims  = Get-CimInstance -CimSession $s -Namespace $ns Msvm_ImageManagementService | Select-Object -First 1
+        $sizes = @{}
+        $getSize = {
+            param($path)
+            if ($sizes.ContainsKey($path)) { return $sizes[$path] }
+            $q = $path.Replace('\', '\\').Replace("'", "\'")
+            $f = Get-CimInstance -CimSession $s CIM_DataFile -Filter "Name='$q'" -ErrorAction SilentlyContinue
+            $v = if ($f) { [double]$f.FileSize } else { 0 }
+            $sizes[$path] = $v; $v
+        }
+        $vhdInfo = {
+            param($path)
+            $o = @{ Parent = ''; Max = 0 }
+            if (-not $ims) { return $o }
+            try {
+                $x = Invoke-CimMethod -InputObject $ims -MethodName GetVirtualHardDiskSettingData -Arguments @{ Path = $path } -ErrorAction Stop
+                if ($x.SettingData) {
+                    foreach ($p in ([xml]$x.SettingData).INSTANCE.PROPERTY) {
+                        if ($p.NAME -eq 'ParentPath') { $o.Parent = [string]$p.VALUE }
+                        if ($p.NAME -eq 'MaxInternalSize') { $o.Max = [double]$p.VALUE }
+                    }
+                }
+            } catch { }
+            $o
+        }
+        $vms = foreach ($v in $sys) {
+            $id = [string]$v.Name
+            $set = $vssd | Where-Object { $_.VirtualSystemType -eq 'Microsoft:Hyper-V:System:Realized' -and $_.VirtualSystemIdentifier -eq $id } | Select-Object -First 1
+            $snaps = @($vssd | Where-Object { $_.VirtualSystemType -like 'Microsoft:Hyper-V:Snapshot*' -and $_.VirtualSystemIdentifier -eq $id } | Sort-Object CreationTime)
+            $m = $mem | Where-Object { $_.InstanceID -like "Microsoft:$id\*" } | Select-Object -First 1
+            $state = switch ([int]$v.EnabledState) { 2 { 'running' } 3 { 'off' } 6 { 'saved' } 32769 { 'saved' } 9 { 'paused' } 32768 { 'paused' } default { 'other' } }
+            $total = 0; $max = 0; $diff = 0; $paths = @()
+            foreach ($d in @($sasd | Where-Object { $_.InstanceID -like "Microsoft:$id\*" })) {
+                $p = [string]@($d.HostResource)[0]
+                if (-not $p) { continue }
+                $paths += $p
+                $cur = $p; $n = 0
+                while ($cur -and $n -lt 64) {       # recorre la cadena de discos de diferencias hasta el disco base
+                    $sz = & $getSize $cur; $total += $sz
+                    if ($cur -match '\.avhdx?$') { $diff += $sz }
+                    $info = & $vhdInfo $cur
+                    if (-not $info.Parent) { $max += $info.Max }
+                    $cur = $info.Parent; $n++
+                }
+            }
+            [pscustomobject]@{
+                Name = [string]$v.ElementName; State = $state
+                Gen = $(if ([string]$set.VirtualSystemSubType -like '*:2') { 2 } else { 1 }); Version = [string]$set.Version
+                MemMB = $(if ($m) { [long]$m.VirtualQuantity } else { 0 }); Dynamic = [bool]($m -and $m.DynamicMemoryEnabled)
+                DiskGB = $total / 1GB; DiskMaxGB = $max / 1GB; DiffGB = $diff / 1GB
+                UpMs = [double]$v.OnTimeInMilliseconds
+                Cps = $snaps.Count
+                OldestCp = $(if ($snaps.Count) { $snaps[0].CreationTime } else { $null })
+                CpNames = (@($snaps | ForEach-Object { '{0}  ({1:dd/MM/yyyy HH:mm})' -f $_.ElementName, $_.CreationTime })) -join "`n"
+                Recovery = @($snaps | Where-Object { $_.VirtualSystemType -like '*Recovery*' }).Count
+                Paths = $paths -join "`n"
+            }
+        }
+        $r.Vms = @($vms)
+    } catch {
+        $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+        $r.Error = $e.Message
+    } finally { if ($s) { Remove-CimSession $s -ErrorAction SilentlyContinue } }
+    [pscustomobject]$r
+}
+
+$HvTimer = New-Object System.Windows.Threading.DispatcherTimer
+$HvTimer.Interval = [TimeSpan]::FromMilliseconds(300)
+$HvTimer.Add_Tick({
+    foreach ($j in @($script:HvJobs)) {
+        if (-not $j.Handle.IsCompleted) { continue }
+        $r = $null
+        try { $r = $j.PS.EndInvoke($j.Handle) | Select-Object -Last 1 } catch { }
+        $j.PS.Dispose(); [void]$script:HvJobs.Remove($j)
+        if (-not $r) { $r = [pscustomobject]@{ Host = $j.Host; Error = 'La consulta no ha devuelto nada.'; Vms = @(); RamTotal = 0; RamFree = 0; Disks = @() } }
+        $script:HvHostInfo[$j.Host] = $r
+        foreach ($old in @($script:HvVms | Where-Object { $_.HostName -eq $j.Host })) { [void]$script:HvVms.Remove($old) }
+        foreach ($x in @($r.Vms)) {
+            $v = New-Object HvVm
+            $v.HostName = $j.Host; $v.Name = $x.Name; $v.Estado = $x.State; $v.Gen = [int]$x.Gen; $v.Version = $x.Version
+            $v.MemMB = [long]$x.MemMB; $v.Dynamic = [bool]$x.Dynamic
+            $v.DiskGB = [double]$x.DiskGB; $v.DiskMaxGB = [double]$x.DiskMaxGB; $v.DiffGB = [double]$x.DiffGB
+            $v.UpMs = [double]$x.UpMs; $v.Checkpoints = [int]$x.Cps; $v.Recovery = [int]$x.Recovery
+            if ($x.OldestCp) { $v.OldestCp = [datetime]$x.OldestCp }
+            $v.CpNames = [string]$x.CpNames; $v.Paths = [string]$x.Paths
+            $script:HvVms.Add($v)
+        }
+    }
+    if ($script:HvJobs.Count -eq 0) { $HvTimer.Stop(); $script:HvLoaded = Get-Date }
+    Update-Counts
+    if ($script:Section -eq 'hyperv') { Update-HvView }
+    Update-StatusBar
+})
+
+function Start-HyperV {
+    if (-not $HvOn -or $script:HvJobs.Count) { return }
+    $u = if ($script:Conn) { $script:Conn.User } else { $null }
+    $p = if ($script:Conn) { $script:Conn.Pass } else { $null }
+    foreach ($h in $HvHosts) {
+        $ps = [powershell]::Create()
+        $ps.RunspacePool = $script:SessPool
+        [void]$ps.AddScript($HvScript).AddArgument($h).AddArgument($u).AddArgument($p)
+        [void]$script:HvJobs.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke(); Host = $h })
+    }
+    $HvTimer.Start()
+    Update-StatusBar
+}
+
+function Test-HvFilter([HvVm]$v, [string]$key) {
+    switch ($key) {
+        'running' { return $v.Estado -eq 'running' }
+        'off'     { return $v.Estado -ne 'running' }
+        'cp'      { return $v.Checkpoints -gt 0 }
+        default   { return $true }
+    }
+}
+
+function Format-Gb([double]$gb) { if ($gb -ge 1024) { '{0:N1} TB' -f ($gb / 1024) } else { '{0:N0} GB' -f $gb } }
+
+function Update-HvView {
+    $q = $TxtSearch.Text.Trim()
+    $script:HvView.Clear()
+    foreach ($v in ($script:HvVms | Sort-Object @{ Expression = { $_.Estado -ne 'running' } }, Name)) {
+        if (-not (Test-HvFilter $v $script:HvFilter)) { continue }
+        if (-not (Test-Search $q @($v.Name, $v.HostName, $v.EstadoText, $v.Paths))) { continue }
+        $script:HvView.Add($v)
+    }
+    # Margen de cada host: memoria libre y espacio en los discos donde están las máquinas
+    $parts = foreach ($h in $HvHosts) {
+        $i = $script:HvHostInfo[$h]
+        if (-not $i) { continue }
+        if ($i.Error) { "${h}: sin datos"; continue }
+        $run = @($script:HvVms | Where-Object { $_.HostName -eq $h -and $_.Estado -eq 'running' })
+        $asig = ($run | Measure-Object MemMB -Sum).Sum / 1024
+        $t = "${h}: RAM libre $(Format-Gb $i.RamFree) de $(Format-Gb $i.RamTotal) ($(Format-Gb $asig) asignados)"
+        if ($i.RamTotal -gt 0 -and $i.RamFree / $i.RamTotal -lt 0.1) { $t += ' ¡poco margen!' }
+        $used = @($script:HvVms | Where-Object { $_.HostName -eq $h } | ForEach-Object { $_.Paths -split "`n" } | Where-Object { $_ -match '^[A-Za-z]:' } | ForEach-Object { $_.Substring(0, 2).ToUpper() } | Sort-Object -Unique)
+        foreach ($d in @($i.Disks | Where-Object { $used -contains $_.Dev.ToUpper() })) {
+            $t += "  ·  $($d.Dev) $(Format-Gb $d.Free) libres de $(Format-Gb $d.Size)"
+            if ($d.Size -gt 0 -and $d.Free / $d.Size -lt 0.15) { $t += ' ¡poco espacio!' }
+        }
+        $t
+    }
+    $TxtSubtitle.Text = if ($parts) { @($parts) -join '     ' } else { 'Sin leer todavía.' }
+
+    $errs = @($HvHosts | Where-Object { $script:HvHostInfo[$_] -and $script:HvHostInfo[$_].Error })
+    if ($script:HvVms.Count -eq 0 -and $script:HvJobs.Count) { Set-Msg $HvMsg $HvMsgTitle $HvMsgText 'Leyendo Hyper-V…' "Consultando $($HvHosts -join ', ')." }
+    elseif ($script:HvVms.Count -eq 0 -and $errs) {
+        Set-Msg $HvMsg $HvMsgTitle $HvMsgText "No se ha podido leer $($errs -join ', ')" (($errs | ForEach-Object { $script:HvHostInfo[$_].Error }) -join "`n")
+    }
+    elseif ($script:HvView.Count -eq 0 -and $script:HvVms.Count) { Set-Msg $HvMsg $HvMsgTitle $HvMsgText 'Ninguna máquina coincide' 'Prueba con otro filtro o búsqueda.' }
+    elseif ($script:HvVms.Count -eq 0) { Set-Msg $HvMsg $HvMsgTitle $HvMsgText 'Sin máquinas' 'Pulsa Comprobar para leer los hosts.' }
+    else { Set-Msg $HvMsg $HvMsgTitle $HvMsgText $null $null }
+}
+
 function Update-View {
     if ($script:CurrentNav) { $TxtTitle.Text = $script:CurrentNav.Title }
     switch ($script:Section) {
@@ -3573,6 +3925,7 @@ function Update-View {
         'pcs'     { Update-PcView }
         'users'   { Update-UsersView }
         'buffers' { Update-BuffersView }
+        'hyperv'  { Update-HvView }
     }
 }
 
@@ -3625,6 +3978,20 @@ function Update-StatusBar {
             else { $t = 'Sin revisar. Pulsa Comprobar o F5.' }
         }
     }
+    if ($script:Section -eq 'hyperv') {
+        if ($script:HvJobs.Count) { $t = "Leyendo Hyper-V de $($HvHosts -join ', ')… Con muchas máquinas tarda unos segundos." }
+        elseif (-not $script:HvLoaded) { $t = 'Sin leer. Pulsa Comprobar o F5.' }
+        else {
+            $old = @($script:HvVms | Where-Object { $_.OldCp })
+            $run = @($script:HvVms | Where-Object { $_.Estado -eq 'running' }).Count
+            $t = "$($script:HvVms.Count) máquinas, $run en marcha. "
+            if ($old) { $t += "$(Format-Count $old.Count 'máquina tiene' 'máquinas tienen') puntos de control de más de $HvCpDays días ($((($old | Measure-Object DiffGB -Sum).Sum).ToString('N0')) GB en .avhdx). " }
+            else { $t += "Ningún punto de control de más de $HvCpDays días. " }
+            $t += 'Leído a las {0:HH:mm}.' -f $script:HvLoaded
+        }
+        $TxtStatus.Text = $t
+        return
+    }
     if ($script:LoadJob) { $t = 'Leyendo equipos y usuarios del dominio…' }
     $TxtStatus.Text = $t
 }
@@ -3635,6 +4002,7 @@ function Update-Header {
     $PanelPcs.Visibility     = if ($sec -eq 'pcs')     { 'Visible' } else { 'Collapsed' }
     $PanelUsers.Visibility   = if ($sec -eq 'users')   { 'Visible' } else { 'Collapsed' }
     $PanelBuffers.Visibility = if ($sec -eq 'buffers') { 'Visible' } else { 'Collapsed' }
+    $PanelHyperV.Visibility  = if ($sec -eq 'hyperv')  { 'Visible' } else { 'Collapsed' }
     $BtnAdd.Visibility    = if ($sec -eq 'servers') { 'Visible' } else { 'Collapsed' }
     $BtnCheck.Visibility  = if ($sec -ne 'users')   { 'Visible' } else { 'Collapsed' }
     $BtnReload.Visibility = if ($sec -ne 'servers') { 'Visible' } else { 'Collapsed' }
@@ -3646,6 +4014,7 @@ function Update-Header {
         'pcs'     { 'Buscar equipo, sistema o descripción' }
         'users'   { 'Buscar nombre, usuario, correo o departamento' }
         'buffers' { 'Buscar pantalla o estado' }
+        'hyperv'  { 'Buscar máquina, estado o ruta del disco' }
     }
     $SearchHint.Visibility = if ($TxtSearch.Text) { 'Collapsed' } else { 'Visible' }
 }
@@ -3653,8 +4022,8 @@ function Update-Header {
 function Select-Nav([NavItem]$item) {
     if (-not $item) { return }
     $script:NavGuard = $true
-    $owner = switch ($item.Section) { 'servers' { $NavServers } 'pcs' { $NavPcs } 'users' { $NavUsers } 'buffers' { $NavBuffers } }
-    foreach ($lb in @($NavServers, $NavPcs, $NavUsers, $NavBuffers)) { if ($lb -ne $owner) { $lb.SelectedIndex = -1 } }
+    $owner = switch ($item.Section) { 'servers' { $NavServers } 'pcs' { $NavPcs } 'users' { $NavUsers } 'buffers' { $NavBuffers } 'hyperv' { $NavHyperV } }
+    foreach ($lb in @($NavServers, $NavPcs, $NavUsers, $NavBuffers, $NavHyperV)) { if ($lb -ne $owner) { $lb.SelectedIndex = -1 } }
     $owner.SelectedItem = $item
     $changed = $script:Section -ne $item.Section
     $script:Section = $item.Section
@@ -3664,6 +4033,7 @@ function Select-Nav([NavItem]$item) {
         'pcs'     { $script:PcFilter = $item.Key }
         'users'   { $script:UserFilter = $item.Key }
         'buffers' { $script:BufFilter = $item.Key }
+        'hyperv'  { $script:HvFilter = $item.Key }
     }
     if ($changed) { $TxtSearch.Text = '' }
     $script:NavGuard = $false
@@ -3674,6 +4044,7 @@ function Select-Nav([NavItem]$item) {
     if ($item.Section -eq 'buffers' -and -not $script:BufChecked -and -not $script:BufJobs.Count) { Test-Buffers $script:Buffers }
     # La vista de migración revisa sola el hardware de los que aún no se han mirado
     if ($item.Section -eq 'pcs' -and $item.Key -eq 'w11mig') { Test-W11 $script:PcView $false }
+    if ($item.Section -eq 'hyperv' -and -not $script:HvLoaded) { Start-HyperV }
 }
 
 # ---------------------------------------------------------------- Exportar
@@ -3757,6 +4128,17 @@ $NavServers.Add_SelectionChanged($NavHandler)
 $NavPcs.Add_SelectionChanged($NavHandler)
 $NavUsers.Add_SelectionChanged($NavHandler)
 $NavBuffers.Add_SelectionChanged($NavHandler)
+$NavHyperV.Add_SelectionChanged($NavHandler)
+$HvList.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{
+    param($sender, $e)
+    $btn = $e.OriginalSource -as [System.Windows.Controls.Button]
+    if (-not $btn) { return }
+    $v = $btn.DataContext -as [HvVm]
+    if (-not $v -or [string]$btn.Tag -ne 'console') { return }
+    $vmc = Join-Path $env:windir 'System32\vmconnect.exe'
+    if (-not (Test-Path $vmc)) { Set-Status 'Para abrir la consola de una máquina hace falta la herramienta de Hyper-V en este PC (Características de Windows > Herramientas de administración de Hyper-V).'; return }
+    Start-Process $vmc -ArgumentList $v.HostName, "`"$($v.Name)`""
+})
 $BufList.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{
     param($sender, $e)
     $btn = $e.OriginalSource -as [System.Windows.Controls.Button]
@@ -3773,10 +4155,11 @@ $TxtSearch.Add_TextChanged({
 $BtnAdd.Add_Click({ Show-Editor $null })
 $BtnCheck.Add_Click({
     if ($script:Section -eq 'buffers') { Test-Buffers $script:Buffers; return }
+    if ($script:Section -eq 'hyperv')  { Start-HyperV; return }
     if ($script:Section -eq 'servers') { Test-Targets $script:Servers }
     else { Test-Targets ($script:PcView | Where-Object { $_.Enabled }); Test-Sessions $script:PcView; if ($script:PcFilter -eq 'w11mig') { Test-W11 $script:PcView $true } }
 })
-$BtnReload.Add_Click({ if ($script:Conn) { Start-Load $script:Conn } else { Show-Conn $null } })
+$BtnReload.Add_Click({ if ($script:Section -eq 'hyperv') { Start-HyperV; return }; if ($script:Conn) { Start-Load $script:Conn } else { Show-Conn $null } })
 $BtnExport.Add_Click({ Export-View })
 $BtnRetire.Add_Click({ Invoke-RetirePcs })
 $BtnRestore.Add_Click({ Invoke-RestorePcs })
@@ -3925,6 +4308,7 @@ $Window.Add_PreviewKeyDown({
             { $_ -in 'D2', 'NumPad2' } { Select-Nav $script:PcNav[0];   $e.Handled = $true }
             { $_ -in 'D3', 'NumPad3' } { Select-Nav $script:UserNav[0]; $e.Handled = $true }
             { $_ -in 'D4', 'NumPad4' } { if ($KioskOn -and $script:BufNav.Count) { Select-Nav $script:BufNav[0] }; $e.Handled = $true }
+            { $_ -in 'D5', 'NumPad5' } { if ($HvOn) { Select-Nav $script:HvNav[0] }; $e.Handled = $true }
             'N' { Select-Nav $script:SrvNav[0]; Show-Editor $null; $e.Handled = $true }
             'F' { [void]$TxtSearch.Focus(); $TxtSearch.SelectAll(); $e.Handled = $true }
             'I' { Show-IpSearch $null; $e.Handled = $true }
@@ -3937,6 +4321,7 @@ $Window.Add_PreviewKeyDown({
             'pcs'     { Test-Targets ($script:PcView | Where-Object { $_.Enabled }); Test-Sessions $script:PcView; if ($script:PcFilter -eq 'w11mig') { Test-W11 $script:PcView $true } }
             'users'   { if ($script:Conn) { Start-Load $script:Conn } }
             'buffers' { Test-Buffers $script:Buffers }
+            'hyperv'  { Start-HyperV }
         }
         $e.Handled = $true
     }
@@ -3944,7 +4329,7 @@ $Window.Add_PreviewKeyDown({
 })
 
 $Window.Add_Closed({
-    $PollTimer.Stop(); $AutoTimer.Stop(); $LoadTimer.Stop(); $BufTimer.Stop()
+    $PollTimer.Stop(); $AutoTimer.Stop(); $LoadTimer.Stop(); $BufTimer.Stop(); $HvTimer.Stop()
     foreach ($j in @($script:BufJobs)) { try { [void]$j.PS.BeginStop($null, $null) } catch { } }
     foreach ($j in @($script:Jobs)) { try { [void]$j.PS.BeginStop($null, $null) } catch { } }
     if ($script:LoadJob) { try { $script:LoadJob.PS.Stop(); $script:LoadJob.PS.Dispose() } catch { } }
