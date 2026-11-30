@@ -19,7 +19,7 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
     return
 }
 
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml, System.Windows.Forms
 
 # Si algo falla al arrancar, se avisa y se guarda en un log en vez de cerrarse sin decir nada
 $ErrorLog = Join-Path $env:APPDATA 'GestorIT\error.log'
@@ -400,7 +400,7 @@ New-Item -ItemType Directory -Force -Path $DataDir, $TempDir | Out-Null
 [xml]$Xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Gestor IT" Width="1340" Height="820" MinWidth="1080" MinHeight="600"
+        Title="Gestor IT" Width="1340" Height="820" MinWidth="900" MinHeight="600"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI Variable Text, Segoe UI" Foreground="#E4E7EC" FontSize="13"
@@ -1131,17 +1131,21 @@ New-Item -ItemType Directory -Force -Path $DataDir, $TempDir | Out-Null
           </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1" Margin="32,0,32,20">
+        <Grid x:Name="HeaderGrid" Grid.Row="1" Margin="32,0,32,20">
           <Grid.ColumnDefinitions>
             <ColumnDefinition/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
           <StackPanel VerticalAlignment="Bottom">
             <TextBlock x:Name="TxtTitle" FontSize="26" FontWeight="SemiBold"
                        FontFamily="Segoe UI Variable Display, Segoe UI" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="TxtSubtitle" Foreground="#7D8796" Margin="0,4,0,0"/>
           </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="16,0,0,0">
+          <StackPanel x:Name="HeaderTools" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="16,0,0,0">
             <Grid Width="270">
               <TextBox x:Name="TxtSearch" Style="{StaticResource Input}" Padding="34,8,10,8"/>
               <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#7D8796" Margin="12,0,0,0" IsHitTestVisible="False"/>
@@ -1715,7 +1719,7 @@ $Window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader
 $IconFile = Join-Path $PSScriptRoot 'GestorIT.ico'
 if (Test-Path $IconFile) { try { $Window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$IconFile) } catch { } }
 $ElementNames = @(
-    'Root','Brand','TitleBar','BtnMin','BtnMax','BtnClose',
+    'Root','Brand','TitleBar','BtnMin','BtnMax','BtnClose','HeaderGrid','HeaderTools',
     'NavHyperV','HvNavHeader','PanelHyperV','HvList','HvMsg','HvMsgTitle','HvMsgText',
     'NavServers','NavPcs','NavUsers','NavBuffers','BufNavHeader','BufNavTitle','BufColApp','PanelBuffers','BufList','BufMsg','BufMsgTitle','BufMsgText','TxtConn','BtnConn',
     'TxtTitle','TxtSubtitle','TxtSearch','SearchHint','BtnCheck','BtnReload','BtnExport','BtnAdd',
@@ -4096,7 +4100,65 @@ function Export-View {
 }
 
 # ---------------------------------------------------------------- Eventos: ventana
-function Switch-Maximize { $Window.WindowState = if ($Window.WindowState -eq 'Maximized') { 'Normal' } else { 'Maximized' } }
+# Altura máxima = zona útil de la pantalla en la que está la ventana (no siempre la principal:
+# con una pantalla vertical secundaria, la principal limitaría la altura al maximizar)
+function Update-MaxSize {
+    try {
+        $h = (New-Object System.Windows.Interop.WindowInteropHelper $Window).Handle
+        if ($h -eq [IntPtr]::Zero) { return }
+        $wa = [System.Windows.Forms.Screen]::FromHandle($h).WorkingArea
+        $sy = 1.0
+        $src = [System.Windows.PresentationSource]::FromVisual($Window)
+        if ($src -and $src.CompositionTarget) { $sy = $src.CompositionTarget.TransformFromDevice.M22 }
+        $Window.MaxHeight = $wa.Height * $sy + 2
+    } catch { }
+}
+function Switch-Maximize {
+    Update-MaxSize
+    $Window.WindowState = if ($Window.WindowState -eq 'Maximized') { 'Normal' } else { 'Maximized' }
+}
+
+# Recordar tamaño, posición y si estaba maximizada
+$WinFile = Join-Path $DataDir 'ventana.json'
+function Save-WindowPlace {
+    try {
+        $r = if ($Window.WindowState -eq 'Normal') { New-Object System.Windows.Rect($Window.Left, $Window.Top, $Window.ActualWidth, $Window.ActualHeight) } else { $Window.RestoreBounds }
+        if ($r.IsEmpty -or $r.Width -lt 200) { return }
+        $o = [pscustomobject]@{ Left = $r.Left; Top = $r.Top; Width = $r.Width; Height = $r.Height; Maximized = ($Window.WindowState -eq 'Maximized') }
+        [IO.File]::WriteAllText($WinFile, ($o | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    } catch { }
+}
+$script:WinPlace = $null
+try {
+    if (Test-Path $WinFile) {
+        $o = Get-Content $WinFile -Raw | ConvertFrom-Json
+        $vl = [System.Windows.SystemParameters]::VirtualScreenLeft; $vt = [System.Windows.SystemParameters]::VirtualScreenTop
+        $vw = [System.Windows.SystemParameters]::VirtualScreenWidth; $vh = [System.Windows.SystemParameters]::VirtualScreenHeight
+        # Solo si sigue cayendo dentro de las pantallas actuales (por si se ha quitado un monitor)
+        if ($o.Width -ge 600 -and $o.Height -ge 400 -and $o.Left -ge ($vl - 50) -and $o.Top -ge ($vt - 50) -and ($o.Left + 200) -le ($vl + $vw) -and ($o.Top + 100) -le ($vt + $vh)) {
+            $Window.WindowStartupLocation = 'Manual'
+            $Window.Left = [double]$o.Left; $Window.Top = [double]$o.Top
+            $Window.Width = [double]$o.Width; $Window.Height = [double]$o.Height
+            $script:WinPlace = $o
+        }
+    }
+} catch { }
+$Window.Add_Closing({ Save-WindowPlace })
+$Window.Add_LocationChanged({ if ($Window.WindowState -eq 'Normal') { Update-MaxSize } })
+
+# Cabecera: si la ventana es estrecha (pantalla vertical), los botones bajan a una segunda fila
+$HeaderLayout = {
+    $narrow = $HeaderGrid.ActualWidth -lt ($HeaderTools.ActualWidth + 320)
+    if ($narrow) {
+        [System.Windows.Controls.Grid]::SetColumn($HeaderTools, 0); [System.Windows.Controls.Grid]::SetRow($HeaderTools, 1)
+        $HeaderTools.Margin = '0,14,0,0'; $HeaderTools.HorizontalAlignment = 'Left'
+    } else {
+        [System.Windows.Controls.Grid]::SetColumn($HeaderTools, 1); [System.Windows.Controls.Grid]::SetRow($HeaderTools, 0)
+        $HeaderTools.Margin = '16,0,0,0'; $HeaderTools.HorizontalAlignment = 'Stretch'
+    }
+}
+$HeaderGrid.Add_SizeChanged($HeaderLayout)
+$HeaderTools.Add_SizeChanged($HeaderLayout)
 $DragHandler = {
     param($sender, $e)
     if ($e.ClickCount -eq 2 -and $sender -eq $TitleBar) { Switch-Maximize; return }
@@ -4357,7 +4419,13 @@ $Window.Add_ContentRendered({
 })
 $Window.WindowState = 'Normal'
 $Window.Add_SourceInitialized({ $Window.WindowState = 'Normal' })
-$Window.Add_Loaded({ $Window.WindowState = 'Normal'; [void]$Window.Activate() })
+$Window.Add_Loaded({
+    $Window.WindowState = 'Normal'
+    Update-MaxSize
+    if ($script:WinPlace) { $Window.Height = [double]$script:WinPlace.Height }   # por si la altura guardada pasaba del límite inicial
+    if ($script:WinPlace -and $script:WinPlace.Maximized) { $Window.WindowState = 'Maximized' }
+    [void]$Window.Activate()
+})
 # Un error mientras se usa la app se avisa, pero la app sigue abierta
 $Window.Dispatcher.Add_UnhandledException({
     param($sender, $e)
