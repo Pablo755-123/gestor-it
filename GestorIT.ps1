@@ -3192,6 +3192,11 @@ $BufRestartSpScript = {
             $cred = New-Object Management.Automation.PSCredential($user, (ConvertTo-SecureString $pass -AsPlainText -Force))
             $s = New-CimSession -ComputerName $pcHost -Credential $cred -SessionOption $opt -OperationTimeoutSec 15 -ErrorAction Stop
         } else { $s = New-CimSession -ComputerName $pcHost -SessionOption $opt -OperationTimeoutSec 15 -ErrorAction Stop }
+        # Si el proceso principal es el de fondo del navegador (Inicio rápido de Edge, etc.), su línea de comandos no lleva la página:
+        # reabrirlo así dejaría la pantalla sin dashboard. Mejor no tocar nada y avisar.
+        if (-not $spPath -or $spArgs -match '--no-startup-window|--type=') {
+            throw "No sé con qué página se abrió $app en este equipo (el navegador arrancó en segundo plano, sin la página en su línea de comandos). No se ha cerrado nada. Desactiva el Inicio rápido del navegador en este equipo o reinícialo."
+        }
         foreach ($p in @(Get-CimInstance -CimSession $s Win32_Process -Filter ((($program -split '\s*,\s*' | Where-Object { $_ }) | ForEach-Object { "Name='$_'" }) -join ' OR ') -OperationTimeoutSec 15)) {
             [void](Invoke-CimMethod -InputObject $p -MethodName Terminate -OperationTimeoutSec 15)
         }
