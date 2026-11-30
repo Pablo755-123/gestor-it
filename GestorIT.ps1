@@ -143,6 +143,23 @@ public class AdComputer : INotifyPropertyChanged {
     public int RetiredDays { get { return RetiredOn.HasValue ? (int)(DateTime.Now - RetiredOn.Value).TotalDays : 0; } }
     public bool RetiredLong { get { return Retired && RetiredOn.HasValue && RetiredDays >= 30; } }
     public string LastLogonText { get { return Txt.Rel(LastLogon); } }
+
+    // Preparación para Windows 11 (se rellena al revisar el hardware por WMI)
+    string _w11 = "", _w11d = "";
+    public string W11State  { get { return _w11; }  set { _w11 = value ?? ""; N("W11State"); N("W11Text"); N("W11Tip"); } }
+    public string W11Detail { get { return _w11d; } set { _w11d = value ?? ""; N("W11Detail"); N("W11Tip"); } }
+    public string W11Text { get {
+        switch (_w11) {
+            case "ok":          return "Apto para Windows 11";
+            case "fix":         return "Apto con ajustes";
+            case "check":       return "Revisar CPU";
+            case "no":          return "No apto";
+            case "checking":    return "Revisando hardware…";
+            case "unreachable": return "Sin acceso";
+            case "error":       return "No disponible";
+            default:            return "";
+        } } }
+    public string W11Tip { get { return string.IsNullOrEmpty(_w11d) ? null : _w11d; } }
 }
 
 public class AdUser : INotifyPropertyChanged {
@@ -711,7 +728,13 @@ New-Item -ItemType Directory -Force -Path $DataDir, $TempDir | Out-Null
           <TextBlock Style="{StaticResource Icon}" Text="&#xE7F8;" FontSize="14" Foreground="#A3ACB9" HorizontalAlignment="Center"/>
         </Border>
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-          <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <Border x:Name="w11" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" Background="#232932" Visibility="Collapsed"
+                    VerticalAlignment="Center" ToolTip="{Binding W11Tip}">
+              <TextBlock x:Name="w11t" Text="{Binding W11Text}" FontSize="11" Foreground="#A3ACB9"/>
+            </Border>
+          </StackPanel>
           <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="#7D8796" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="{Binding SessionTip}" Background="Transparent">
@@ -767,6 +790,41 @@ New-Item -ItemType Directory -Force -Path $DataDir, $TempDir | Out-Null
         </DataTrigger>
         <DataTrigger Binding="{Binding SessionState}" Value="error">
           <Setter TargetName="sess" Property="Foreground" Value="#A3ACB9"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding W11State}" Value="ok">
+          <Setter TargetName="w11" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="w11" Property="Background" Value="#16332A"/>
+          <Setter TargetName="w11t" Property="Foreground" Value="#4CC38A"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding W11State}" Value="fix">
+          <Setter TargetName="w11" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="w11" Property="Background" Value="#3A2F18"/>
+          <Setter TargetName="w11t" Property="Foreground" Value="#F2B84B"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding W11State}" Value="check">
+          <Setter TargetName="w11" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="w11" Property="Background" Value="#3A2F18"/>
+          <Setter TargetName="w11t" Property="Foreground" Value="#F2B84B"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding W11State}" Value="no">
+          <Setter TargetName="w11" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="w11" Property="Background" Value="#3A1E1E"/>
+          <Setter TargetName="w11t" Property="Foreground" Value="#E5645A"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding W11State}" Value="checking">
+          <Setter TargetName="w11" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="w11" Property="Background" Value="#232932"/>
+          <Setter TargetName="w11t" Property="Foreground" Value="#F2B84B"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding W11State}" Value="unreachable">
+          <Setter TargetName="w11" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="w11" Property="Background" Value="#232932"/>
+          <Setter TargetName="w11t" Property="Foreground" Value="#A3ACB9"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding W11State}" Value="error">
+          <Setter TargetName="w11" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="w11" Property="Background" Value="#232932"/>
+          <Setter TargetName="w11t" Property="Foreground" Value="#A3ACB9"/>
         </DataTrigger>
       </DataTemplate.Triggers>
     </DataTemplate>
@@ -1569,6 +1627,7 @@ function New-Nav($section, $key, $name, $title, $count) {
 }
 foreach ($f in @(
     @('all', 'Todos', 'Todos los equipos'), @('w11', 'Windows 11', 'Windows 11'), @('w10', 'Windows 10', 'Windows 10'),
+    @('w11mig', 'Migración a Windows 11', 'Migración a Windows 11: equipos con Windows 10'),
     @('other', 'Otros sistemas', 'Otros sistemas'), @('inactive', 'Sin iniciar en 90 días', 'Sin iniciar en 90 días'),
     @('session', 'Con alguien conectado', 'Con alguien conectado'),
     @('disabled', 'Deshabilitados', 'Equipos deshabilitados'),
@@ -1665,8 +1724,21 @@ $PollTimer.Add_Tick({
             $sessDone = $true
             continue
         }
+        if (-not $j.Handle.IsCompleted -and $j.Kind -eq 'w11' -and $j.Started -and ((Get-Date) - $j.Started) -gt $W11Timeout) {
+            try { [void]$j.PS.BeginStop($null, $null) } catch { }
+            $j.Target.W11Detail = 'El equipo no ha contestado en 45 segundos.'
+            $j.Target.W11State = 'error'
+            [void]$script:Jobs.Remove($j)
+            continue
+        }
         if ($j.Handle.IsCompleted) {
-            if ($j.Kind -eq 'session') {
+            if ($j.Kind -eq 'w11') {
+                $r = $null
+                try { $r = $j.PS.EndInvoke($j.Handle) | Select-Object -Last 1 } catch { }
+                if ($r) { $j.Target.W11Detail = [string]$r.Detail; $j.Target.W11State = [string]$r.State }
+                else    { $j.Target.W11Detail = 'La consulta no ha devuelto nada.'; $j.Target.W11State = 'error' }
+            }
+            elseif ($j.Kind -eq 'session') {
                 $r = $null
                 try { $r = $j.PS.EndInvoke($j.Handle) | Select-Object -Last 1 } catch { }
                 if ($r) {
@@ -1757,6 +1829,122 @@ function Test-Sessions($list) {
         $ps.RunspacePool = $script:SessPool
         [void]$ps.AddScript($SessionScript).AddArgument($c.Host).AddArgument($script:Conn.User).AddArgument($script:Conn.Pass)
         [void]$script:Jobs.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke(); Target = $c; Kind = 'session'; Started = Get-Date })
+    }
+    if ($script:Jobs.Count) { $PollTimer.Start() }
+}
+
+# ---------------------------------------------------------------- Preparación para Windows 11
+# Lee por WMI la CPU, el TPM, el firmware (UEFI y arranque seguro), la RAM y el disco del sistema.
+# La CPU se valora por generación (Intel 8.ª o posterior, AMD Ryzen 2000 Zen+ o posterior), que es
+# lo que pide la lista oficial de Microsoft; los casos dudosos salen como "Revisar CPU".
+$W11Timeout = [TimeSpan]::FromSeconds(45)
+$W11Script = {
+    param($h, $user, $pass)
+    $c = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $c.BeginConnect($h, 135, $null, $null)
+        if (-not $iar.AsyncWaitHandle.WaitOne(1200)) { return [pscustomobject]@{ State = 'unreachable'; Detail = 'Apagado, o su firewall no deja consultarlo (RPC, puerto 135)' } }
+        $c.EndConnect($iar)
+    } catch { return [pscustomobject]@{ State = 'unreachable'; Detail = 'Apagado, o su firewall no deja consultarlo (RPC, puerto 135)' } }
+    finally { $c.Close() }
+
+    $s = $null
+    try {
+        $opt = New-CimSessionOption -Protocol Dcom
+        if ($user) {
+            $cred = New-Object System.Management.Automation.PSCredential($user, (ConvertTo-SecureString $pass -AsPlainText -Force))
+            $s = New-CimSession -ComputerName $h -SessionOption $opt -Credential $cred -OperationTimeoutSec 15 -ErrorAction Stop
+        } else { $s = New-CimSession -ComputerName $h -SessionOption $opt -OperationTimeoutSec 15 -ErrorAction Stop }
+
+        $no = New-Object System.Collections.ArrayList     # impide instalar Windows 11
+        $fix = New-Object System.Collections.ArrayList    # se arregla en la BIOS o con una herramienta
+        $info = New-Object System.Collections.ArrayList
+
+        # CPU
+        $cpu = Get-CimInstance -CimSession $s Win32_Processor -OperationTimeoutSec 15 | Select-Object -First 1
+        $n = ([string]$cpu.Name) -replace '\(R\)|\(TM\)|CPU|Processor|\s+@.*$', '' -replace '\s+', ' '
+        $n = $n.Trim()
+        $cpuOk = $null; $cpuNote = ''
+        if ($n -match 'Core Ultra') { $cpuOk = $true }
+        elseif ($n -match 'Core ?2|Core Duo|Athlon|Phenom|FX-|A\d+-\d{4}|Atom') { $cpuOk = $false }
+        elseif ($n -match '\bi[3579]-(\d{4,5})') {
+            $m = $Matches[1]; $gen = if ($m.Length -eq 5) { [int]$m.Substring(0, 2) } else { [int]$m.Substring(0, 1) }
+            if ($n -match '(\d+)th Gen') { $gen = [int]$Matches[1] }
+            elseif ($m.Length -eq 4 -and $n -match '\bi[3579]-10\d\dG\d') { $gen = 10 }   # Ice Lake (i5-1035G1…)
+            $cpuOk = $gen -ge 8; $cpuNote = "$gen.ª generación"
+        }
+        elseif ($n -match '(\d+)th Gen') { $gen = [int]$Matches[1]; $cpuOk = $gen -ge 8; $cpuNote = "$gen.ª generación" }
+        elseif ($n -match 'Ryzen.*?\b(\d)(\d)\d\d([A-Z]*)\b') {
+            $gen = [int]$Matches[1]; $suf = $Matches[3]
+            if ($gen -ge 3) { $cpuOk = $true }
+            elseif ($gen -eq 2) { $cpuOk = -not ($n -match '\b2[24]00GE?\b') }
+            else { $cpuOk = $false }
+        }
+        elseif ($n -match '(Pentium|Celeron).*?\b([GJN])(\d)\d{3}') {
+            $l = $Matches[2]; $d = [int]$Matches[3]
+            $cpuOk = if ($l -eq 'G') { $d -ge 5 -or $n -match 'G49[0-9]{2}' } else { $d -ge 4 -and $n -notmatch '\bN3\d{3}' }
+            if ($n -match 'Celeron.*G4[0-8]\d\d') { $cpuOk = $false }
+        }
+        if ($cpuOk -eq $true) { [void]$info.Add("CPU $n" + $(if ($cpuNote) { " ($cpuNote)" } else { '' })) }
+        elseif ($cpuOk -eq $false) { [void]$no.Add("CPU no compatible: $n" + $(if ($cpuNote) { " ($cpuNote)" } else { '' })) }
+        else { [void]$info.Add("CPU $n (compruébala en la lista de Microsoft)") }
+
+        # TPM (necesita permisos de administrador en el equipo)
+        $tpm = $null; $tpmErr = $false
+        try { $tpm = Get-CimInstance -CimSession $s -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName Win32_Tpm -OperationTimeoutSec 15 -ErrorAction Stop | Select-Object -First 1 }
+        catch { $tpmErr = $true }
+        if ($tpm) {
+            $v = ([string]$tpm.SpecVersion -split ',')[0].Trim()
+            if ($v -like '2.*') {
+                if ($tpm.IsEnabled_InitialValue -eq $false -or $tpm.IsActivated_InitialValue -eq $false) { [void]$fix.Add('TPM 2.0 desactivado: actívalo en la BIOS') }
+                else { [void]$info.Add('TPM 2.0') }
+            } else { [void]$no.Add("TPM $v (hace falta 2.0)") }
+        } elseif ($tpmErr) { [void]$info.Add('TPM: no se ha podido leer') }
+        else { [void]$fix.Add('Sin TPM visible: actívalo en la BIOS (PTT en Intel, fTPM en AMD) si la placa lo tiene') }
+
+        # Firmware: UEFI y arranque seguro
+        $reg = Get-CimClass -CimSession $s -Namespace root\default StdRegProv
+        $HKLM = [uint32]2147483650
+        $fw = (Invoke-CimMethod -CimSession $s -CimClass $reg -MethodName GetDWORDValue -Arguments @{ hDefKey = $HKLM; sSubKeyName = 'SYSTEM\CurrentControlSet\Control'; sValueName = 'PEFirmwareType' }).uValue
+        $sb = (Invoke-CimMethod -CimSession $s -CimClass $reg -MethodName GetDWORDValue -Arguments @{ hDefKey = $HKLM; sSubKeyName = 'SYSTEM\CurrentControlSet\Control\SecureBoot\State'; sValueName = 'UEFISecureBootEnabled' }).uValue
+        if ($fw -eq 1) { [void]$fix.Add('Arranca en modo BIOS antiguo: pasar el disco a GPT (mbr2gpt) y activar UEFI y arranque seguro') }
+        elseif ($sb -eq 1) { [void]$info.Add('UEFI con arranque seguro') }
+        else { [void]$fix.Add('UEFI, pero el arranque seguro está desactivado: actívalo en la BIOS') }
+
+        # RAM y disco del sistema
+        $cs = Get-CimInstance -CimSession $s Win32_ComputerSystem -OperationTimeoutSec 15
+        $ram = [math]::Round([double]$cs.TotalPhysicalMemory / 1GB)
+        if ($ram -lt 4) { [void]$no.Add("$ram GB de RAM (mínimo 4)") } else { [void]$info.Add("$ram GB de RAM") }
+        $os = Get-CimInstance -CimSession $s Win32_OperatingSystem -OperationTimeoutSec 15
+        $sd = if ($os.SystemDrive) { [string]$os.SystemDrive } else { 'C:' }
+        $dk = Get-CimInstance -CimSession $s Win32_LogicalDisk -Filter "DeviceID='$sd'" -OperationTimeoutSec 15
+        if ($dk) {
+            $gb = [math]::Round([double]$dk.Size / 1GB); $free = [math]::Round([double]$dk.FreeSpace / 1GB)
+            if ($gb -lt 64) { [void]$no.Add("Disco $sd de $gb GB (mínimo 64)") } else { [void]$info.Add("disco $sd de $gb GB ($free GB libres)") }
+        }
+        $modelo = ("$($cs.Manufacturer) $($cs.Model)" -replace '\s+', ' ').Trim()
+        if ($modelo) { [void]$info.Add($modelo) }
+
+        $state = if ($no.Count) { 'no' } elseif ($cpuOk -eq $null) { 'check' } elseif ($fix.Count) { 'fix' } else { 'ok' }
+        $det = (@($no) + @($fix) + @($info)) -join ' · '
+        [pscustomobject]@{ State = $state; Detail = $det }
+    } catch {
+        $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+        [pscustomobject]@{ State = 'error'; Detail = $e.Message }
+    } finally { if ($s) { Remove-CimSession $s -ErrorAction SilentlyContinue } }
+}
+
+function Test-W11($list, [bool]$force) {
+    if (-not $script:Conn) { return }
+    foreach ($c in @($list)) {
+        if (-not $c -or -not $c.Host -or -not $c.Enabled -or $c.Family -ne 'Windows 10') { continue }
+        if (-not $force -and $c.W11State -in 'ok', 'fix', 'check', 'no') { continue }
+        if (@($script:Jobs | Where-Object { $_.Target -eq $c -and $_.Kind -eq 'w11' }).Count) { continue }
+        $c.W11State = 'checking'
+        $ps = [powershell]::Create()
+        $ps.RunspacePool = $script:SessPool
+        [void]$ps.AddScript($W11Script).AddArgument($c.Host).AddArgument($script:Conn.User).AddArgument($script:Conn.Pass)
+        [void]$script:Jobs.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke(); Target = $c; Kind = 'w11'; Started = Get-Date })
     }
     if ($script:Jobs.Count) { $PollTimer.Start() }
 }
@@ -2984,6 +3172,7 @@ function Test-PcFilter([AdComputer]$c, [string]$key) {
     switch ($key) {
         'w11'      { return $c.Family -eq 'Windows 11' -and -not $c.Retired }
         'w10'      { return $c.Family -eq 'Windows 10' -and -not $c.Retired }
+        'w11mig'   { return $c.Family -eq 'Windows 10' -and $c.Enabled -and -not $c.Retired }
         'other'    { return $c.Family -eq 'Otros' -and -not $c.Retired }
         'inactive'  { return $c.Inactive }
         'session'   { return $c.SessionState -eq 'user' }
@@ -3414,6 +3603,12 @@ function Update-StatusBar {
                 $t += " $who con alguien conectado."
                 $sch = @($script:Pcs | Where-Object { $_.SessionState -eq 'checking' }).Count
                 if ($chk -or $sch) { $t += " Comprobando $([Math]::Max($chk, $sch))…" }
+                if ($script:PcFilter -eq 'w11mig') {
+                    $m = @($script:Pcs | Where-Object { Test-PcFilter $_ 'w11mig' })
+                    $cnt = { param($k) @($m | Where-Object { $_.W11State -in $k }).Count }
+                    $t = "$($m.Count) equipos con Windows 10: $(& $cnt 'ok') aptos, $(& $cnt 'fix') aptos con ajustes en la BIOS, $(& $cnt 'no') no aptos, $(& $cnt 'check') por revisar la CPU y $(& $cnt @('unreachable','error','')) sin revisar."
+                    $w = & $cnt 'checking'; if ($w) { $t += " Revisando $w…" }
+                }
             }
         }
         'users' {
@@ -3477,6 +3672,8 @@ function Select-Nav([NavItem]$item) {
     Update-StatusBar
     # Al entrar en Buffers por primera vez, se revisan solos
     if ($item.Section -eq 'buffers' -and -not $script:BufChecked -and -not $script:BufJobs.Count) { Test-Buffers $script:Buffers }
+    # La vista de migración revisa sola el hardware de los que aún no se han mirado
+    if ($item.Section -eq 'pcs' -and $item.Key -eq 'w11mig') { Test-W11 $script:PcView $false }
 }
 
 # ---------------------------------------------------------------- Exportar
@@ -3501,6 +3698,8 @@ function Export-View {
                     'Conectado ahora'  = $(if ($_.SessionState -eq 'user') { $_.SessionUser } else { $_.SessionText })
                     'Habilitado'       = $(if ($_.Enabled) { 'Sí' } else { 'No' })
                     'Escritorio remoto' = switch ($_.Status) { 'online' { 'Responde' } 'offline' { 'No responde' } default { 'Sin comprobar' } }
+                    'Windows 11'       = $_.W11Text
+                    'Hardware'         = $_.W11Detail
                 }
             }
         } else {
@@ -3575,7 +3774,7 @@ $BtnAdd.Add_Click({ Show-Editor $null })
 $BtnCheck.Add_Click({
     if ($script:Section -eq 'buffers') { Test-Buffers $script:Buffers; return }
     if ($script:Section -eq 'servers') { Test-Targets $script:Servers }
-    else { Test-Targets ($script:PcView | Where-Object { $_.Enabled }); Test-Sessions $script:PcView }
+    else { Test-Targets ($script:PcView | Where-Object { $_.Enabled }); Test-Sessions $script:PcView; if ($script:PcFilter -eq 'w11mig') { Test-W11 $script:PcView $true } }
 })
 $BtnReload.Add_Click({ if ($script:Conn) { Start-Load $script:Conn } else { Show-Conn $null } })
 $BtnExport.Add_Click({ Export-View })
@@ -3735,7 +3934,7 @@ $Window.Add_PreviewKeyDown({
     if ($e.Key -eq 'F5') {
         switch ($script:Section) {
             'servers' { Test-Targets $script:Servers }
-            'pcs'     { Test-Targets ($script:PcView | Where-Object { $_.Enabled }); Test-Sessions $script:PcView }
+            'pcs'     { Test-Targets ($script:PcView | Where-Object { $_.Enabled }); Test-Sessions $script:PcView; if ($script:PcFilter -eq 'w11mig') { Test-W11 $script:PcView $true } }
             'users'   { if ($script:Conn) { Start-Load $script:Conn } }
             'buffers' { Test-Buffers $script:Buffers }
         }

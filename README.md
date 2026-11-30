@@ -16,6 +16,7 @@ Está hecha en **PowerShell + WPF**. No necesita RSAT, ni instalar agentes en lo
 **Equipos del dominio**
 - Lista de los PCs del Directorio Activo, filtrable por Windows 11, Windows 10, inactivos o deshabilitados.
 - **Quién está conectado ahora** en cada equipo (en consola o por escritorio remoto).
+- **Migración a Windows 11:** revisa por WMI el hardware de los equipos con Windows 10 (CPU, TPM 2.0, UEFI y arranque seguro, RAM y disco) y los marca como aptos, aptos con ajustes en la BIOS o no aptos. Se exporta a CSV.
 - **Retirar** los equipos que llevan meses sin usarse: los deshabilita y los aparta a una unidad organizativa, y se pueden **reactivar** tal como estaban. Pasados 30 días se pueden **eliminar**, con aviso si se perdería una clave de BitLocker o LAPS.
 
 **Usuarios del dominio**
